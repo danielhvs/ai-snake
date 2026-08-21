@@ -1,0 +1,73 @@
+(ns game.render-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [clojure.string :as str]
+            [ecs.core :as ecs]
+            [game.components :as c]
+            [game.render :as r]))
+
+(defn- mk
+  "A world holding only what the renderer looks at."
+  [{:keys [w h score game-over head dir segments food]
+    :or   {w 3 h 2 score 0 dir :right}}]
+  (let [world (cond-> (assoc (ecs/create-world) :grid {:w w :h h} :score score)
+                game-over (assoc :game-over true))
+        world (if head
+                (first (ecs/spawn world {:position   (c/position (head 0) (head 1))
+                                         :snake-head true
+                                         :direction  dir}))
+                world)
+        world (reduce (fn [wo [age [x y]]]
+                        (first (ecs/spawn wo {:position (c/position x y)
+                                              :segment  (c/segment age)})))
+                      world
+                      (map-indexed vector segments))]
+    (if food
+      (first (ecs/spawn world {:position (c/position (food 0) (food 1)) :food true}))
+      world)))
+
+(deftest empty-grid-test
+  (testing "an empty grid is a box two columns wide per cell"
+    (is (= (str "┌──────┐\n"
+                "│      │\n"
+                "│      │\n"
+                "└──────┘\n"
+                "score 0\n")
+           (r/render (mk {:w 3 :h 2}))))))
+
+(deftest pieces-test
+  (testing "head, body and food each get their own glyph, at their cell"
+    (is (= (str "┌──────┐\n"
+                "│▓▓██  │\n"
+                "│    ◆◆│\n"
+                "└──────┘\n"
+                "score 0\n")
+           (r/render (mk {:w 3 :h 2 :head [1 0] :segments [[0 0]] :food [2 1]})))))
+
+  (testing "the head wins wherever pieces overlap"
+    (is (= (str "┌────┐\n"
+                "│██  │\n"
+                "└────┘\n"
+                "score 0\n")
+           (r/render (mk {:w 2 :h 1 :head [0 0] :segments [[0 0]] :food [0 0]}))))))
+
+(deftest score-test
+  (testing "the score line reports the score"
+    (is (str/includes? (r/render (mk {:score 120})) "score 120"))))
+
+(deftest game-over-test
+  (testing "a lost game says so, under the score"
+    (is (= (str "┌────┐\n"
+                "│    │\n"
+                "└────┘\n"
+                "score 30\n"
+                "game over\n")
+           (r/render (mk {:w 2 :h 1 :score 30 :game-over true})))))
+
+  (testing "a live game does not"
+    (is (not (str/includes? (r/render (mk {})) "game over")))))
+
+(deftest real-game-test
+  (testing "a real world renders a box of the right size"
+    (let [lines (str/split-lines (r/render (c/new-world {:w 20 :h 12})))]
+      (is (= 14 (count (remove #(str/starts-with? % "score") lines))))
+      (is (every? #(= 42 (count %)) (take 14 lines))))))
