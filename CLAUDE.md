@@ -9,16 +9,20 @@ Two things in one repo:
 1. `ecs.core` - a small Entity Component System library, written from
    scratch, no dependencies.
 2. `game.*` - a snake game built on top of that library, drawn in the
-   terminal with ANSI escape codes.
+   terminal with Lanterna.
 
 The point of the project is to build things from scratch for
 learning. Prefer hand-written solutions over pulling in libraries
-unless there is a clear reason.
+unless there is a clear reason. Lanterna is the one deliberate
+exception: it owns raw mode, key decoding and screen buffering, which
+were hand-rolled with `stty` and ANSI escapes before.
 
 ## Tooling
 
 - Build tool: **Clojure CLI with `deps.edn`** (not Leiningen).
 - JDK 21, Clojure 1.12.
+- One runtime dependency: `babashka/clojure-lanterna` (the maintained
+  fork, wrapping Lanterna 3).
 - Run the game: `clojure -M:run`
 - Run tests: `clojure -M:test` (cognitect test-runner; files live in
   `test/` and are named `*_test.clj`).
@@ -29,8 +33,8 @@ unless there is a clear reason.
 src/ecs/core.clj          ;; the ECS library
 src/game/components.clj   ;; component constructors
 src/game/systems.clj      ;; pure world -> world game rules
-src/game/render.clj       ;; pure world -> String
-src/game/input.clj        ;; raw-mode stdin -> direction keyword
+src/game/render.clj       ;; pure world -> colored cells
+src/game/input.clj        ;; pure Lanterna keypress -> action
 src/game/main.clj         ;; the loop, the only impure namespace
 ```
 
@@ -58,8 +62,14 @@ The world is a plain immutable map:
 
 ## Rendering and randomness
 
-- `game.render/render` is a pure function from world to string. Test
-  it with exact-string assertions.
+- `game.render/cells` is the single source of truth: a pure function
+  from world to a vector of `{:col :row :text :fg}`, in painting order,
+  so later cells cover earlier ones. `render` paints those onto a blank
+  canvas and returns a string, which keeps exact-string assertions
+  available in tests and makes worlds readable at the REPL.
+- `game.input` never touches the terminal. Lanterna hands `game.main` a
+  keyword or a character; `action` and `resolve-keys` turn that into a
+  move, and both are pure.
 - Randomness (food placement) is a seeded value carried in the world,
   never a bare call to `rand-int`, so systems stay testable.
 

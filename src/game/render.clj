@@ -1,8 +1,11 @@
 (ns game.render
-  "Turning a world into the text you see.
+  "Turning a world into something to draw.
 
-  `render` is pure: world in, string out, no printing and no escape
-  codes. Whoever owns the terminal decides what to do with the string.
+  `cells` is the single source of truth and it is pure: world in, a
+  vector of `{:col :row :text :fg}` out, in painting order, so whatever
+  comes later covers whatever came before. `game.main` hands those to
+  Lanterna; `render` paints them into a plain string for tests and for
+  debugging at the REPL.
 
   Cells are drawn two characters wide because terminal characters are
   about twice as tall as they are wide, so a one-character cell would
@@ -12,31 +15,63 @@
             [game.components :as c]))
 
 (def glyphs
-  {:head "██" :segment "▓▓" :food "◆◆" :empty "  "})
+  {:head "██" :segment "▓▓" :food "◆◆"})
 
-(defn- occupied
-  "A `{[x y] glyph}` map of everything on the board. Later component
-  types overwrite earlier ones, so the head is drawn last and wins."
+(def palette
+  {:head :cyan :segment :green :food :red
+   :frame :white :score :yellow :game-over :red})
+
+(defn- piece
+  [kind col row]
+  {:col col :row row :text (glyphs kind) :fg (palette kind)})
+
+(defn- pieces
+  "Everything standing on the grid, food first and the head last so the
+  head wins any overlap. A head that has left the grid is dropped: it
+  crashed, and there is no cell to draw it in."
   [world]
-  (into {}
-        (for [[ckey kind] [[:food :food] [:segment :segment] [:snake-head :head]]
-              id          (ecs/entities-with world ckey)]
-          [(c/cell world id) (glyphs kind)])))
+  (let [{:keys [w h]} (:grid world)]
+    (for [[ckey kind] [[:food :food] [:segment :segment] [:snake-head :head]]
+          id          (ecs/entities-with world ckey)
+          :let        [[x y] (c/cell world id)]
+          :when       (and (< -1 x w) (< -1 y h))]
+      (piece kind (inc (* 2 x)) (inc y)))))
 
-(defn render
-  "The whole screen as one string: the grid in a box, then the score,
-  then `game over` once the snake has crashed."
+(defn cells
+  "The whole screen as positioned, colored runs of text."
   [world]
   (let [{:keys [w h]} (:grid world)
-        pieces        (occupied world)
         edge          (str/join (repeat (* 2 w) "─"))
-        row           (fn [y]
-                        (str "│"
-                             (str/join (for [x (range w)]
-                                         (pieces [x y] (:empty glyphs))))
-                             "│"))]
-    (str "┌" edge "┐\n"
-         (str/join "\n" (map row (range h))) "\n"
-         "└" edge "┘\n"
-         "score " (:score world) "\n"
-         (when (:game-over world) "game over\n"))))
+        frame         (:frame palette)]
+    (cond-> (-> [{:col 0 :row 0 :text (str "┌" edge "┐") :fg frame}]
+                (into (for [y   (range h)
+                            col [0 (inc (* 2 w))]]
+                        {:col col :row (inc y) :text "│" :fg frame}))
+                (conj {:col 0 :row (inc h) :text (str "└" edge "┘") :fg frame})
+                (into (pieces world))
+                (conj {:col 0 :row (+ h 2)
+                       :text (str "score " (:score world)) :fg (:score palette)}))
+      (:game-over world)
+      (conj {:col 0 :row (+ h 3) :text "game over" :fg (:game-over palette)}))))
+
+(defn paint
+  "Flatten cells onto a blank canvas and return it as one string.
+  Trailing blanks are trimmed, so a line is as long as its content."
+  [cells]
+  (let [rows   (inc (reduce max 0 (map :row cells)))
+        width  (reduce max 0 (map #(+ (:col %) (count (:text %))) cells))
+        canvas (vec (repeat rows (vec (repeat width \space))))]
+    (->> cells
+         (reduce (fn [cv {:keys [col row text]}]
+                   (reduce (fn [cv [i ch]] (assoc-in cv [row (+ col i)] ch))
+                           cv
+                           (map-indexed vector text)))
+                 canvas)
+         (map #(str/replace (apply str %) #"\s+$" ""))
+         (str/join "\n")
+         (#(str % "\n")))))
+
+(defn render
+  "The whole screen as one string."
+  [world]
+  (paint (cells world)))

@@ -71,3 +71,27 @@
     (let [lines (str/split-lines (r/render (c/new-world {:w 20 :h 12})))]
       (is (= 14 (count (remove #(str/starts-with? % "score") lines))))
       (is (every? #(= 42 (count %)) (take 14 lines))))))
+
+(deftest cells-test
+  (let [by-glyph (fn [world] (into {} (map (juxt :text identity)) (r/cells world)))]
+
+    (testing "each piece carries its own color"
+      (let [cells (by-glyph (mk {:w 3 :h 2 :head [1 0] :segments [[0 0]] :food [2 1]}))]
+        (is (= :cyan  (:fg (cells "██"))))
+        (is (= :green (:fg (cells "▓▓"))))
+        (is (= :red   (:fg (cells "◆◆"))))))
+
+    (testing "a piece sits at twice its x, one in from the frame"
+      (let [head (get (by-glyph (mk {:w 5 :h 3 :head [3 2]})) "██")]
+        (is (= 7 (:col head)))
+        (is (= 3 (:row head))))))
+
+  (testing "the head is dropped once it crashes off the grid"
+    (let [texts #(set (map :text (r/cells %)))]
+      (is (contains? (texts (mk {:w 3 :h 2 :head [2 1]})) "██"))
+      (is (not (contains? (texts (mk {:w 3 :h 2 :head [3 1]})) "██")))
+      (is (not (contains? (texts (mk {:w 3 :h 2 :head [1 2]})) "██")))))
+
+  (testing "painting the cells is what render returns"
+    (let [w (mk {:w 4 :h 3 :head [1 1] :segments [[0 1]] :food [3 0] :score 40})]
+      (is (= (r/render w) (r/paint (r/cells w)))))))

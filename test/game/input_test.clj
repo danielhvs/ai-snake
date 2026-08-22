@@ -2,50 +2,55 @@
   (:require [clojure.test :refer [deftest is testing]]
             [game.input :as input]))
 
-(def ^:private esc 27)
-(def ^:private bracket 91)
-
-(defn- arrow [letter] [esc bracket (int letter)])
-
 (deftest arrow-keys-test
-  (testing "the four arrow keys, each three bytes long"
-    (is (= :up    (input/decode (arrow \A))))
-    (is (= :down  (input/decode (arrow \B))))
-    (is (= :right (input/decode (arrow \C))))
-    (is (= :left  (input/decode (arrow \D))))))
+  (testing "Lanterna's arrow keywords are directions"
+    (is (= :up    (input/action :up)))
+    (is (= :down  (input/action :down)))
+    (is (= :left  (input/action :left)))
+    (is (= :right (input/action :right)))))
 
 (deftest letter-keys-test
   (testing "wasd works too"
-    (is (= :up    (input/decode [(int \w)])))
-    (is (= :left  (input/decode [(int \a)])))
-    (is (= :down  (input/decode [(int \s)])))
-    (is (= :right (input/decode [(int \d)]))))
+    (is (= :up    (input/action \w)))
+    (is (= :left  (input/action \a)))
+    (is (= :down  (input/action \s)))
+    (is (= :right (input/action \d))))
 
   (testing "so do the vim keys"
-    (is (= :up    (input/decode [(int \k)])))
-    (is (= :down  (input/decode [(int \j)])))))
+    (is (= :up    (input/action \k)))
+    (is (= :down  (input/action \j)))
+    (is (= :left  (input/action \h)))
+    (is (= :right (input/action \l)))))
 
 (deftest quitting-test
-  (testing "q quits"
-    (is (= :quit (input/decode [(int \q)]))))
+  (testing "q and escape quit"
+    (is (= :quit (input/action \q)))
+    (is (= :quit (input/action \Q)))
+    (is (= :quit (input/action :escape)))))
 
-  (testing "ctrl-c quits, since raw mode swallows the signal"
-    (is (= :quit (input/decode [3]))))
+(deftest ignored-keys-test
+  (testing "anything else means nothing"
+    (is (nil? (input/action \z)))
+    (is (nil? (input/action \space)))
+    (is (nil? (input/action :enter)))
+    (is (nil? (input/action nil)))))
+
+(deftest resolve-keys-test
+  (testing "no keys, no action"
+    (is (nil? (input/resolve-keys [])))
+    (is (nil? (input/resolve-keys nil))))
+
+  (testing "one key is its own action"
+    (is (= :left (input/resolve-keys [:left]))))
+
+  (testing "when several arrive at once the last direction wins"
+    (is (= :down (input/resolve-keys [:up :down])))
+    (is (= :right (input/resolve-keys [\w \a \d]))))
 
   (testing "quitting beats anything typed in the same burst"
-    (is (= :quit (input/decode (concat (arrow \A) [(int \q)] (arrow \B)))))))
+    (is (= :quit (input/resolve-keys [:up \q :down])))
+    (is (= :quit (input/resolve-keys [\q]))))
 
-(deftest burst-test
-  (testing "when several keys arrive at once the last one wins"
-    (is (= :down (input/decode (concat (arrow \A) (arrow \B)))))
-    (is (= :left (input/decode [(int \w) (int \a)]))))
-
-  (testing "keys we do not use are ignored, they do not clear the last move"
-    (is (= :up (input/decode (concat (arrow \A) [(int \z) 9 32]))))
-    (is (nil? (input/decode [(int \z)])))
-    (is (nil? (input/decode [])))
-    (is (nil? (input/decode nil))))
-
-  (testing "a lone escape is not a direction"
-    (is (nil? (input/decode [esc])))
-    (is (nil? (input/decode [esc bracket])))))
+  (testing "keys we ignore do not clear the last move"
+    (is (= :up (input/resolve-keys [:up \z :enter])))
+    (is (nil? (input/resolve-keys [\z \z])))))
