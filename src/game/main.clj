@@ -10,6 +10,7 @@
             [game.systems :as sys]
             [lanterna.screen :as screen]
             [lanterna.terminal :as terminal])
+  (:import (com.googlecode.lanterna.screen Screen))
   (:gen-class))
 
 (def tick-ms 120)
@@ -23,6 +24,13 @@
   (doseq [{:keys [col row text fg]} (render/cells world)]
     (screen/put-string scr col row text {:fg fg}))
   (screen/redraw scr))
+
+(defn- hide-cursor!
+  "Park the cursor nowhere. Left alone it sits at 0,0, blinking on top
+  of the frame's corner. Lanterna reads a nil position as hidden, and
+  the wrapper's move-cursor cannot express that."
+  [^Screen scr]
+  (.setCursorPosition scr nil))
 
 (defn- keys-pressed
   "Everything typed since the last frame. Lanterna buffers keypresses,
@@ -56,6 +64,7 @@
 (defn -main [& _args]
   (let [scr (screen/terminal-screen (terminal/get-terminal :text))]
     (screen/start scr)
+    (hide-cursor! scr)
     (let [world (try
                   (play scr (sys/new-game (assoc (fit (screen/get-size scr))
                                                  :seed (System/currentTimeMillis))))
