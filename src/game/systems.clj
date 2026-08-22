@@ -9,6 +9,12 @@
 
 (def points-per-food 10)
 
+(def hole-delay
+  "Ticks between one hole being used and the next one appearing. At the
+  usual frame rate that is about five seconds of no hole at all, which
+  is what makes a hole worth crossing the board for."
+  40)
+
 (def ^:private opposite
   {:up :down :down :up :left :right :right :left})
 
@@ -64,22 +70,65 @@
   (let [s (next-seed seed)]
     [s (mod (unsigned-bit-shift-right s 17) n)]))
 
+(defn- free-cells
+  "Every cell nothing is standing on, in a stable order so a seed always
+  picks the same one."
+  [world]
+  (let [{:keys [w h]} (:grid world)
+        taken         (into (c/snake-cells world)
+                            (map #(c/cell world %))
+                            (concat (ecs/entities-with world :food)
+                                    (ecs/entities-with world :hole)))]
+    (vec (for [y (range h) x (range w) :when (not (taken [x y]))] [x y]))))
+
 (defn spawn-food
   "Put one piece of food on a free cell whenever the board has none."
   [world _dt]
   (if (seq (ecs/entities-with world :food))
     world
-    (let [{:keys [w h]} (:grid world)
-          taken         (c/snake-cells world)
-          free          (vec (for [y (range h) x (range w)
-                                   :when (not (taken [x y]))]
-                               [x y]))]
+    (let [free (free-cells world)]
       (if (empty? free)
         world
         (let [[seed i] (roll (:seed world) (count free))
               [x y]    (free i)]
           (-> (first (ecs/spawn world {:position (c/position x y) :food true}))
               (assoc :seed seed)))))))
+
+(defn teleport
+  "Step into a hole and come out somewhere else. The hole is used up,
+  the body stays where it was and follows the head through over the
+  next few moves, and the exit is always a free cell - a teleport you
+  could not avoid should not be what kills you."
+  [world _dt]
+  (let [head (c/head-id world)
+        hole (first (filter #(= (c/cell world %) (c/cell world head))
+                            (ecs/entities-with world :hole)))]
+    (if-not hole
+      world
+      (let [free (free-cells world)]
+        (cond-> (assoc (ecs/despawn world hole) :hole-countdown hole-delay)
+          (seq free)
+          (as-> w (let [[seed i] (roll (:seed w) (count free))
+                        [x y]    (free i)]
+                    (-> (ecs/add-component w head :position (c/position x y))
+                        (assoc :seed seed)))))))))
+
+(defn spawn-hole
+  "Count down to the next hole, and open one when the count runs out.
+  Only ever one hole at a time: while it sits there the countdown waits."
+  [world _dt]
+  (if (seq (ecs/entities-with world :hole))
+    world
+    (let [left (dec (:hole-countdown world hole-delay))]
+      (if (pos? left)
+        (assoc world :hole-countdown left)
+        (let [free (free-cells world)]
+          (if (empty? free)
+            (assoc world :hole-countdown hole-delay)
+            (let [[seed i] (roll (:seed world) (count free))
+                  [x y]    (free i)]
+              (-> (first (ecs/spawn world {:position (c/position x y) :hole true}))
+                  (assoc :seed seed :hole-countdown hole-delay)))))))))
 
 (defn detect-collision
   "End the game when the head leaves the grid or bites the body."
@@ -92,13 +141,15 @@
       (assoc :game-over true))))
 
 (def pipeline
-  "Order matters: turn, step, swallow, restock, then check for a crash."
-  [apply-input move eat spawn-food detect-collision])
+  "Order matters: turn, step, fall through any hole, swallow, restock,
+  then check for a crash. Teleporting before the crash check is the
+  point - a hole is an escape, not a wall."
+  [apply-input move teleport eat spawn-food spawn-hole detect-collision])
 
 (defn new-game
   "A world ready to `ecs/tick`: snake in the middle, one piece of food
   on the board, every rule wired into the pipeline."
   [opts]
   (reduce ecs/add-system
-          (spawn-food (c/new-world opts) 0)
+          (assoc (spawn-food (c/new-world opts) 0) :hole-countdown hole-delay)
           pipeline))

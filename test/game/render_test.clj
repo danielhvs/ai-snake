@@ -7,7 +7,7 @@
 
 (defn- mk
   "A world holding only what the renderer looks at."
-  [{:keys [w h score game-over head dir segments food]
+  [{:keys [w h score game-over head dir segments food hole]
     :or   {w 3 h 2 score 0 dir :right}}]
   (let [world (cond-> (assoc (ecs/create-world) :grid {:w w :h h} :score score)
                 game-over (assoc :game-over true))
@@ -20,9 +20,13 @@
                         (first (ecs/spawn wo {:position (c/position x y)
                                               :segment  (c/segment age)})))
                       world
-                      (map-indexed vector segments))]
-    (if food
-      (first (ecs/spawn world {:position (c/position (food 0) (food 1)) :food true}))
+                      (map-indexed vector segments))
+        world (if food
+                (first (ecs/spawn world {:position (c/position (food 0) (food 1))
+                                         :food true}))
+                world)]
+    (if hole
+      (first (ecs/spawn world {:position (c/position (hole 0) (hole 1)) :hole true}))
       world)))
 
 (deftest empty-grid-test
@@ -113,3 +117,19 @@
       (let [order (map :text cells)]
         (is (< (.indexOf (vec order) (str/join (repeat 4 r/blank)))
                (.indexOf (vec order) "██")))))))
+
+(deftest hole-test
+  (testing "a hole is drawn in its own color"
+    (let [cell (first (filter #(= "◎◎" (:text %)) (r/cells (mk {:hole [2 1]}))))]
+      (is (= :magenta (:fg cell)))
+      (is (= [5 2] [(:col cell) (:row cell)]))))
+
+  (testing "the head is drawn over the hole it is standing in"
+    (is (= (str "┌────┐\n"
+                "│██  │\n"
+                "└────┘\n"
+                "score 0\n")
+           (r/render (mk {:w 2 :h 1 :head [0 0] :hole [0 0]})))))
+
+  (testing "a board with no hole draws none"
+    (is (not (str/includes? (r/render (mk {})) "◎◎")))))

@@ -7,10 +7,11 @@
 (defn- mk
   "A hand-built world. Positions are [x y] pairs; segments are listed
   head-first, so the first one is the cell right behind the head."
-  [{:keys [w h length seed head dir segments food]
+  [{:keys [w h length seed head dir segments food hole countdown]
     :or   {w 10 h 10 length 3 seed 1 head [5 5] dir :right}}]
-  (let [world     (-> (ecs/create-world)
-                      (assoc :grid {:w w :h h} :length length :seed seed :score 0))
+  (let [world     (cond-> (assoc (ecs/create-world)
+                                 :grid {:w w :h h} :length length :seed seed :score 0)
+                    countdown (assoc :hole-countdown countdown))
         [world _] (ecs/spawn world {:position   {:x (head 0) :y (head 1)}
                                     :snake-head true
                                     :direction  dir})
@@ -18,9 +19,13 @@
                             (first (ecs/spawn wo {:position {:x x :y y}
                                                   :segment  {:age age}})))
                           world
-                          (map-indexed vector segments))]
-    (if food
-      (first (ecs/spawn world {:position {:x (food 0) :y (food 1)} :food true}))
+                          (map-indexed vector segments))
+        world     (if food
+                    (first (ecs/spawn world {:position {:x (food 0) :y (food 1)}
+                                             :food true}))
+                    world)]
+    (if hole
+      (first (ecs/spawn world {:position {:x (hole 0) :y (hole 1)} :hole true}))
       world)))
 
 (defn- head-pos [world]
@@ -35,6 +40,11 @@
                       (let [{:keys [x y]} (ecs/get-component world id :position)] [x y])]))
        (sort-by first)
        (mapv second)))
+
+(defn- hole-cells [world]
+  (->> (ecs/entities-with world :hole)
+       (map #(let [{:keys [x y]} (ecs/get-component world % :position)] [x y]))
+       set))
 
 (defn- food-cells [world]
   (->> (ecs/entities-with world :food)
@@ -149,6 +159,68 @@
 
 ;; -------------------------------------------------------------- new game
 
+(deftest teleport-test
+  (testing "stepping into a hole moves the head and swallows the hole"
+    (let [before (mk {:head [5 5] :segments [[4 5]] :hole [5 5]})
+          after  (sys/teleport before 1)]
+      (is (= #{} (hole-cells after)))
+      (is (not= [5 5] (head-pos after)))))
+
+  (testing "the exit is inside the grid and on a free cell"
+    (dotimes [seed 25]
+      (let [w (sys/teleport (mk {:w 6 :h 5 :seed seed :head [3 2]
+                                 :segments [[2 2] [1 2]] :food [0 0] :hole [3 2]}) 1)
+            [x y] (head-pos w)]
+        (is (< -1 x 6))
+        (is (< -1 y 5))
+        (is (not (contains? (set (body-cells w)) [x y])))
+        (is (not (contains? (food-cells w) [x y]))))))
+
+  (testing "the same seed always exits in the same cell"
+    (let [exit #(head-pos (sys/teleport (mk {:seed % :hole [5 5]}) 1))]
+      (is (= (exit 7) (exit 7)))
+      (is (not= (exit 7) (exit 99)))))
+
+  (testing "using a hole restarts the countdown to the next one"
+    (let [w (sys/teleport (mk {:hole [5 5] :countdown 1}) 1)]
+      (is (= sys/hole-delay (:hole-countdown w)))))
+
+  (testing "a hole elsewhere on the board does nothing"
+    (let [w (mk {:head [5 5] :hole [1 1]})]
+      (is (= w (sys/teleport w 1)))))
+
+  (testing "no hole, nothing happens"
+    (let [w (mk {:head [5 5]})]
+      (is (= w (sys/teleport w 1))))))
+
+(deftest spawn-hole-test
+  (testing "the countdown ticks down while the board has no hole"
+    (let [w (sys/spawn-hole (mk {:countdown 5}) 1)]
+      (is (= 4 (:hole-countdown w)))
+      (is (= #{} (hole-cells w)))))
+
+  (testing "at zero a hole appears and the countdown restarts"
+    (let [w (sys/spawn-hole (mk {:countdown 1}) 1)]
+      (is (= 1 (count (hole-cells w))))
+      (is (= sys/hole-delay (:hole-countdown w)))))
+
+  (testing "the hole never lands on the snake or the food"
+    (dotimes [seed 25]
+      (let [w     (sys/spawn-hole (mk {:w 6 :h 5 :seed seed :countdown 1
+                                       :head [3 2] :segments [[2 2]] :food [0 0]}) 1)
+            [cell] (seq (hole-cells w))]
+        (is (not (contains? (set (body-cells w)) cell)))
+        (is (not (contains? (food-cells w) cell)))
+        (is (not= (head-pos w) cell)))))
+
+  (testing "one hole at a time: the countdown is frozen while it sits there"
+    (let [w (mk {:hole [1 1] :countdown 3})]
+      (is (= w (sys/spawn-hole w 1)))))
+
+  (testing "a world that never set a countdown still gets holes"
+    (let [w (nth (iterate #(sys/spawn-hole % 1) (mk {})) sys/hole-delay)]
+      (is (= 1 (count (hole-cells w)))))))
+
 (deftest new-game-test
   (let [w (sys/new-game {:w 20 :h 12 :seed 42})]
 
@@ -156,6 +228,10 @@
       (is (some? (c/head-id w)))
       (is (= 2 (count (body-cells w))))
       (is (= 1 (count (food-cells w)))))
+
+    (testing "starts with no hole, one is on its way"
+      (is (= #{} (hole-cells w)))
+      (is (= sys/hole-delay (:hole-countdown w))))
 
     (testing "starts alive, scoreless and moving"
       (is (nil? (:game-over w)))

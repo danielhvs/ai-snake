@@ -15,10 +15,10 @@
             [game.components :as c]))
 
 (def glyphs
-  {:head "██" :segment "▓▓" :food "◆◆"})
+  {:head "██" :segment "▓▓" :food "◆◆" :hole "◎◎"})
 
 (def palette
-  {:head :cyan :segment :green :food :red
+  {:head :cyan :segment :green :food :red :hole :magenta
    :frame :white :score :yellow :game-over :red})
 
 (def blank
@@ -32,12 +32,13 @@
   {:col col :row row :text (glyphs kind) :fg (palette kind)})
 
 (defn- pieces
-  "Everything standing on the grid, food first and the head last so the
-  head wins any overlap. A head that has left the grid is dropped: it
+  "Everything standing on the grid, holes first and the head last so the
+  head wins any overlap - you can see yourself entering a hole. A head that has left the grid is dropped: it
   crashed, and there is no cell to draw it in."
   [world]
   (let [{:keys [w h]} (:grid world)]
-    (for [[ckey kind] [[:food :food] [:segment :segment] [:snake-head :head]]
+    (for [[ckey kind] [[:hole :hole] [:food :food]
+                       [:segment :segment] [:snake-head :head]]
           id          (ecs/entities-with world ckey)
           :let        [[x y] (c/cell world id)]
           :when       (and (< -1 x w) (< -1 y h))]
