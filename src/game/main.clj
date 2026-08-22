@@ -15,8 +15,11 @@
 (def tick-ms 120)
 
 (defn- draw!
+  "Never `screen/clear` here. Clearing sets Lanterna's full-redraw hint,
+  which rewrites every cell of the terminal each frame and flickers.
+  `cells` covers the whole board, blanks included, so redrawing diffs
+  against the last frame and only touches what actually moved."
   [scr world]
-  (screen/clear scr)
   (doseq [{:keys [col row text fg]} (render/cells world)]
     (screen/put-string scr col row text {:fg fg}))
   (screen/redraw scr))

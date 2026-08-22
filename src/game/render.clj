@@ -21,6 +21,12 @@
   {:head :cyan :segment :green :food :red
    :frame :white :score :yellow :game-over :red})
 
+(def blank
+  "An empty grid square. The screen only redraws cells that changed, so
+  blanks have to be drawn as deliberately as pieces - without them the
+  snake would smear across the board."
+  "  ")
+
 (defn- piece
   [kind col row]
   {:col col :row row :text (glyphs kind) :fg (palette kind)})
@@ -47,6 +53,9 @@
                 (into (for [y   (range h)
                             col [0 (inc (* 2 w))]]
                         {:col col :row (inc y) :text "│" :fg frame}))
+                (into (for [y (range h)]
+                        {:col 1 :row (inc y)
+                         :text (str/join (repeat w blank)) :fg :default}))
                 (conj {:col 0 :row (inc h) :text (str "└" edge "┘") :fg frame})
                 (into (pieces world))
                 (conj {:col 0 :row (+ h 2)

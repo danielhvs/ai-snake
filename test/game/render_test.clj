@@ -95,3 +95,21 @@
   (testing "painting the cells is what render returns"
     (let [w (mk {:w 4 :h 3 :head [1 1] :segments [[0 1]] :food [3 0] :score 40})]
       (is (= (r/render w) (r/paint (r/cells w)))))))
+
+(deftest blanks-cover-the-board-test
+  ;; the screen only redraws cells that changed, so anything not covered
+  ;; every frame keeps whatever was drawn there last frame
+  (let [world (mk {:w 4 :h 3 :head [1 1] :segments [[0 1]] :food [3 0]})
+        cells (r/cells world)
+        blanks (filter #(str/blank? (:text %)) cells)]
+
+    (testing "one blank run per row, spanning the whole interior"
+      (is (= 3 (count blanks)))
+      (is (= #{1} (set (map :col blanks))))
+      (is (= #{1 2 3} (set (map :row blanks))))
+      (is (every? #(= 8 (count (:text %))) blanks)))
+
+    (testing "blanks are laid down before the pieces, so pieces win"
+      (let [order (map :text cells)]
+        (is (< (.indexOf (vec order) (str/join (repeat 4 r/blank)))
+               (.indexOf (vec order) "██")))))))
