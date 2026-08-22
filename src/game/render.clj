@@ -15,10 +15,10 @@
             [game.components :as c]))
 
 (def glyphs
-  {:head "██" :segment "▓▓" :food "◆◆" :hole "◎◎"})
+  {:head "██" :segment "▓▓" :food "◆◆" :bad-food "◇◇" :hole "◎◎"})
 
 (def palette
-  {:head :cyan :segment :green :food :red :hole :magenta
+  {:head :cyan :segment :green :food :red :bad-food :yellow :hole :magenta
    :frame :white :score :yellow :game-over :red})
 
 (def blank
@@ -37,7 +37,7 @@
   crashed, and there is no cell to draw it in."
   [world]
   (let [{:keys [w h]} (:grid world)]
-    (for [[ckey kind] [[:hole :hole] [:food :food]
+    (for [[ckey kind] [[:hole :hole] [:food :food] [:bad-food :bad-food]
                        [:segment :segment] [:snake-head :head]]
           id          (ecs/entities-with world ckey)
           :let        [[x y] (c/cell world id)]

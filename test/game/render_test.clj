@@ -7,7 +7,7 @@
 
 (defn- mk
   "A world holding only what the renderer looks at."
-  [{:keys [w h score game-over head dir segments food hole]
+  [{:keys [w h score game-over head dir segments food bad hole]
     :or   {w 3 h 2 score 0 dir :right}}]
   (let [world (cond-> (assoc (ecs/create-world) :grid {:w w :h h} :score score)
                 game-over (assoc :game-over true))
@@ -24,6 +24,10 @@
         world (if food
                 (first (ecs/spawn world {:position (c/position (food 0) (food 1))
                                          :food true}))
+                world)
+        world (if bad
+                (first (ecs/spawn world {:position (c/position (bad 0) (bad 1))
+                                         :bad-food true}))
                 world)]
     (if hole
       (first (ecs/spawn world {:position (c/position (hole 0) (hole 1)) :hole true}))
@@ -133,3 +137,19 @@
 
   (testing "a board with no hole draws none"
     (is (not (str/includes? (r/render (mk {})) "◎◎")))))
+
+(deftest bad-fruit-test
+  (testing "bad fruit is a hollow diamond, and its own color"
+    (let [cell (first (filter #(= "◇◇" (:text %)) (r/cells (mk {:bad [0 1]}))))]
+      (is (= :yellow (:fg cell)))
+      (is (= [1 2] [(:col cell) (:row cell)]))))
+
+  (testing "it reads apart from the good food beside it"
+    (is (= (str "┌────┐\n"
+                "│◆◆◇◇│\n"
+                "└────┘\n"
+                "score 0\n")
+           (r/render (mk {:w 2 :h 1 :food [0 0] :bad [1 0]})))))
+
+  (testing "a board with no bad fruit draws none"
+    (is (not (str/includes? (r/render (mk {})) "◇◇")))))

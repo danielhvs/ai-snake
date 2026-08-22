@@ -15,6 +15,12 @@
 
 (def tick-ms 120)
 
+(def death-ms
+  "Frames run slower while the snake unravels. At the normal rate the
+  whole animation is over in a third of a second, too fast to read as
+  anything but a glitch."
+  250)
+
 (defn- draw!
   "Never `screen/clear` here. Clearing sets Lanterna's full-redraw hint,
   which rewrites every cell of the terminal each frame and flickers.
@@ -43,7 +49,7 @@
   [scr world]
   (loop [world world]
     (draw! scr world)
-    (Thread/sleep tick-ms)
+    (Thread/sleep (if (:dying world) death-ms tick-ms))
     (let [pressed (input/resolve-keys (keys-pressed scr))]
       (cond
         ;; hold the last frame up until a key, so the crash is visible

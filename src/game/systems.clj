@@ -9,6 +9,11 @@
 
 (def points-per-food 10)
 
+(def min-length
+  "The size the snake starts at, and the smallest it can be bitten down
+  to. Losing a cell at this size is fatal rather than survivable."
+  3)
+
 (def hole-delay
   "Ticks between one hole being used and the next one appearing. At the
   usual frame rate that is about five seconds of no hole at all, which
@@ -45,7 +50,9 @@
                                     (ecs/add-component w sid :segment (c/segment age)))))
                               world
                               (ecs/entities-with world :segment))]
-    (-> (first (ecs/spawn aged {:position (c/position x y) :segment (c/segment 0)}))
+    (-> (cond-> aged
+          (> (:length world) 1)
+          (-> (ecs/spawn {:position (c/position x y) :segment (c/segment 0)}) first))
         (ecs/add-component id :position (c/position (+ x dx) (+ y dy))))))
 
 (defn eat
@@ -58,6 +65,38 @@
                   (update :score + points-per-food)))
             world
             (filter #(= head (c/cell world %)) (ecs/entities-with world :food)))))
+
+(defn shrink
+  "Bite bad fruit and lose a cell. Bitten down to `min-length` there is
+  no cell left to spare, so the snake starts dying instead - `die` then
+  takes it apart on screen before the game ends."
+  [world _dt]
+  (let [head (c/cell world (c/head-id world))]
+    (reduce (fn [w id]
+              (let [w (ecs/despawn w id)]
+                (if (> (:length w) min-length)
+                  (update w :length dec)
+                  (assoc w :dying true))))
+            world
+            (filter #(= head (c/cell world %)) (ecs/entities-with world :bad-food)))))
+
+(defn die
+  "Take a dying snake apart one cell per tick, tail first, and call the
+  game over once there is nothing left of it. Every other rule is frozen
+  while this runs, so what the player sees is their snake unravelling."
+  [world _dt]
+  (if-not (:dying world)
+    world
+    (let [segments (ecs/entities-with world :segment)
+          head     (c/head-id world)]
+      (cond
+        (seq segments) (-> (ecs/despawn world
+                                        (apply max-key
+                                               #(:age (ecs/get-component world % :segment))
+                                               segments))
+                           (update :length dec))
+        head           (-> (ecs/despawn world head) (assoc :length 0))
+        :else          (assoc world :game-over true)))))
 
 (defn- next-seed
   "One step of a 64 bit linear congruential generator."
@@ -78,6 +117,7 @@
         taken         (into (c/snake-cells world)
                             (map #(c/cell world %))
                             (concat (ecs/entities-with world :food)
+                                    (ecs/entities-with world :bad-food)
                                     (ecs/entities-with world :hole)))]
     (vec (for [y (range h) x (range w) :when (not (taken [x y]))] [x y]))))
 
@@ -92,6 +132,20 @@
         (let [[seed i] (roll (:seed world) (count free))
               [x y]    (free i)]
           (-> (first (ecs/spawn world {:position (c/position x y) :food true}))
+              (assoc :seed seed)))))))
+
+(defn spawn-bad-food
+  "Keep exactly one bad fruit on the board, the way `spawn-food` keeps
+  exactly one meal."
+  [world _dt]
+  (if (seq (ecs/entities-with world :bad-food))
+    world
+    (let [free (free-cells world)]
+      (if (empty? free)
+        world
+        (let [[seed i] (roll (:seed world) (count free))
+              [x y]    (free i)]
+          (-> (first (ecs/spawn world {:position (c/position x y) :bad-food true}))
               (assoc :seed seed)))))))
 
 (defn teleport
@@ -140,16 +194,30 @@
       (or (not (< -1 x w)) (not (< -1 y h)) (body [x y]))
       (assoc :game-over true))))
 
+(defn- unless-dying
+  "Freeze a rule once the snake is dying. The board should hold still
+  while it unravels: no steering, no moving, no fresh fruit."
+  [system]
+  (fn [world dt]
+    (if (:dying world) world (system world dt))))
+
 (def pipeline
-  "Order matters: turn, step, fall through any hole, swallow, restock,
-  then check for a crash. Teleporting before the crash check is the
-  point - a hole is an escape, not a wall."
-  [apply-input move teleport eat spawn-food spawn-hole detect-collision])
+  "Order matters: turn, step, fall through any hole, swallow whatever is
+  underfoot, restock the board, then check for a crash. Teleporting
+  before the crash check is the point - a hole is an escape, not a
+  wall. `die` is the one rule that runs only while dying."
+  (conj (mapv unless-dying [apply-input move teleport eat shrink
+                            spawn-food spawn-bad-food spawn-hole])
+        die
+        (unless-dying detect-collision)))
 
 (defn new-game
   "A world ready to `ecs/tick`: snake in the middle, one piece of food
   on the board, every rule wired into the pipeline."
   [opts]
   (reduce ecs/add-system
-          (assoc (spawn-food (c/new-world opts) 0) :hole-countdown hole-delay)
+          (-> (c/new-world opts)
+              (spawn-food 0)
+              (spawn-bad-food 0)
+              (assoc :hole-countdown hole-delay))
           pipeline))

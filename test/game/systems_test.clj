@@ -1,5 +1,6 @@
 (ns game.systems-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.set]
+            [clojure.test :refer [deftest is testing]]
             [ecs.core :as ecs]
             [game.components :as c]
             [game.systems :as sys]))
@@ -7,7 +8,7 @@
 (defn- mk
   "A hand-built world. Positions are [x y] pairs; segments are listed
   head-first, so the first one is the cell right behind the head."
-  [{:keys [w h length seed head dir segments food hole countdown]
+  [{:keys [w h length seed head dir segments food bad hole countdown]
     :or   {w 10 h 10 length 3 seed 1 head [5 5] dir :right}}]
   (let [world     (cond-> (assoc (ecs/create-world)
                                  :grid {:w w :h h} :length length :seed seed :score 0)
@@ -23,6 +24,10 @@
         world     (if food
                     (first (ecs/spawn world {:position {:x (food 0) :y (food 1)}
                                              :food true}))
+                    world)
+        world     (if bad
+                    (first (ecs/spawn world {:position {:x (bad 0) :y (bad 1)}
+                                             :bad-food true}))
                     world)]
     (if hole
       (first (ecs/spawn world {:position {:x (hole 0) :y (hole 1)} :hole true}))
@@ -40,6 +45,11 @@
                       (let [{:keys [x y]} (ecs/get-component world id :position)] [x y])]))
        (sort-by first)
        (mapv second)))
+
+(defn- bad-cells [world]
+  (->> (ecs/entities-with world :bad-food)
+       (map #(let [{:keys [x y]} (ecs/get-component world % :position)] [x y]))
+       set))
 
 (defn- hole-cells [world]
   (->> (ecs/entities-with world :hole)
@@ -89,6 +99,15 @@
                 (sys/move 1))]
       (is (= [7 5] (head-pos w)))
       (is (= [[6 5] [5 5]] (body-cells w)))))
+
+  (testing "a snake shrunk to one cell is just a head, with no body"
+    (let [w (sys/move (mk {:head [5 5] :dir :right :length 1 :segments [[4 5]]}) 1)]
+      (is (= [6 5] (head-pos w)))
+      (is (= [] (body-cells w)))))
+
+  (testing "a snake of two is a head and one cell behind it"
+    (let [w (sys/move (mk {:head [5 5] :dir :right :length 2 :segments [[4 5]]}) 1)]
+      (is (= [[5 5]] (body-cells w)))))
 
   (testing "a longer snake keeps one more cell"
     (let [w (sys/move (mk {:head [5 5] :dir :right :length 4
@@ -159,6 +178,113 @@
 
 ;; -------------------------------------------------------------- new game
 
+(deftest shrink-test
+  (testing "biting bad fruit removes it and costs a cell"
+    (let [w (sys/shrink (mk {:head [5 5] :length 5 :bad [5 5]}) 1)]
+      (is (= #{} (bad-cells w)))
+      (is (= 4 (:length w)))
+      (is (nil? (:dying w)))
+      (is (nil? (:game-over w)))))
+
+  (testing "a snake can shrink down to the starting length, no further"
+    (is (= 4 (:length (sys/shrink (mk {:head [5 5] :length 5 :bad [5 5]}) 1))))
+    (is (= sys/min-length
+           (:length (sys/shrink (mk {:head [5 5] :length 4 :bad [5 5]}) 1)))))
+
+  (testing "biting at the floor starts the snake dying, it is not over yet"
+    (let [w (sys/shrink (mk {:head [5 5] :length sys/min-length :bad [5 5]}) 1)]
+      (is (true? (:dying w)))
+      (is (nil? (:game-over w)))
+      (is (= sys/min-length (:length w)))
+      (is (= #{} (bad-cells w)))))
+
+  (testing "the score is untouched either way"
+    (is (= 0 (:score (sys/shrink (mk {:head [5 5] :bad [5 5]}) 1)))))
+
+  (testing "bad fruit elsewhere is left alone"
+    (let [w (mk {:head [5 5] :bad [1 1]})]
+      (is (= w (sys/shrink w 1)))))
+
+  (testing "good food is not bad fruit"
+    (let [w (mk {:head [5 5] :length 3 :food [5 5]})]
+      (is (= w (sys/shrink w 1))))))
+
+(deftest die-test
+  (let [dying (fn [] (assoc (mk {:head [5 5] :length 3 :segments [[4 5] [3 5]]})
+                            :dying true))
+        cells (fn [w] (+ (count (ecs/entities-with w :snake-head))
+                         (count (ecs/entities-with w :segment))))]
+
+    (testing "a live snake is left alone"
+      (let [w (mk {:head [5 5] :segments [[4 5]]})]
+        (is (= w (sys/die w 1)))))
+
+    (testing "one cell disappears per tick, tail first"
+      (let [w (sys/die (dying) 1)]
+        (is (= 2 (cells w)))
+        (is (= [[4 5]] (body-cells w)))
+        (is (= 2 (:length w)))))
+
+    (testing "the head is the last thing to go"
+      (let [w (nth (iterate #(sys/die % 1) (dying)) 2)]
+        (is (= 1 (cells w)))
+        (is (= [5 5] (head-pos w)))))
+
+    (testing "the whole snake empties out, then the game is over"
+      (let [frames (take 5 (iterate #(sys/die % 1) (dying)))]
+        (is (= [3 2 1 0 0] (map cells frames)))
+        (is (= [nil nil nil nil true] (map :game-over frames)))))))
+
+(deftest dying-freezes-the-game-test
+  (let [w      (assoc (sys/new-game {:w 20 :h 12 :seed 42}) :dying true)
+        head   (c/head-id w)
+        before (ecs/get-component w head :position)
+        after  (ecs/tick (assoc w :pending-input :up) 1)]
+
+    (testing "the snake stops moving and stops steering while it dies"
+      (is (= before (ecs/get-component after head :position)))
+      (is (= :right (ecs/get-component after head :direction))))
+
+    (testing "nothing new appears on a board that is already lost"
+      (is (= (food-cells w) (food-cells after)))
+      (is (= (bad-cells w) (bad-cells after)))
+      (is (= (hole-cells w) (hole-cells after))))
+
+    (testing "but the body is still emptying out"
+      (is (= 1 (count (ecs/entities-with after :segment)))))))
+
+(deftest spawn-bad-food-test
+  (testing "bad fruit appears when the board has none"
+    (let [w (sys/spawn-bad-food (mk {:w 8 :h 6 :head [4 3]}) 1)]
+      (is (= 1 (count (bad-cells w))))))
+
+  (testing "it never lands on the snake, the food or a hole"
+    (dotimes [seed 25]
+      (let [w      (sys/spawn-bad-food (mk {:w 6 :h 5 :seed seed :head [3 2]
+                                            :segments [[2 2]] :food [0 0]
+                                            :hole [5 4]}) 1)
+            [cell] (seq (bad-cells w))]
+        (is (not (contains? (set (body-cells w)) cell)))
+        (is (not (contains? (food-cells w) cell)))
+        (is (not (contains? (hole-cells w) cell)))
+        (is (not= (head-pos w) cell)))))
+
+  (testing "the same seed always places it in the same cell"
+    (let [place #(bad-cells (sys/spawn-bad-food (mk {:seed %}) 1))]
+      (is (= (place 7) (place 7)))
+      (is (not= (place 7) (place 99)))))
+
+  (testing "existing bad fruit is left where it is"
+    (let [w (mk {:bad [2 2]})]
+      (is (= w (sys/spawn-bad-food w 1)))))
+
+  (testing "food and bad fruit never share a cell"
+    (dotimes [seed 25]
+      (let [w (-> (mk {:w 4 :h 3 :seed seed :head [0 0]})
+                  (sys/spawn-food 1)
+                  (sys/spawn-bad-food 1))]
+        (is (empty? (clojure.set/intersection (food-cells w) (bad-cells w))))))))
+
 (deftest teleport-test
   (testing "stepping into a hole moves the head and swallows the hole"
     (let [before (mk {:head [5 5] :segments [[4 5]] :hole [5 5]})
@@ -228,6 +354,9 @@
       (is (some? (c/head-id w)))
       (is (= 2 (count (body-cells w))))
       (is (= 1 (count (food-cells w)))))
+
+    (testing "starts with one bad fruit on the board"
+      (is (= 1 (count (bad-cells w)))))
 
     (testing "starts with no hole, one is on its way"
       (is (= #{} (hole-cells w)))
